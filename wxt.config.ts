@@ -1,6 +1,13 @@
 import { defineConfig } from 'wxt';
 
-// See https://wxt.dev/api/reference/wxt/interfaces/inlineconfig.html
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
+  manifest: {
+    name: 'Jabeda',
+    permissions: ['sidePanel'],
+    action: {},
+    description: 'The journal of every job you applied to',
+    key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxdyaHFs31gFm7yUsz7TXE3ei2BJr2aI1XHzqVefQccSAafz2R+QlNhv3BmqcavQf52w2T30kUM4lxBNcWDroiOieYQmUMLzCdhWxapqfbYT4UauPfwAZ3ZyCMEc+ctbgYjEonrLge06bD8Z2MoWJx0NgPA29Qhc/O+plp6eAr4suWP6zZpcGRyt0EoiPiST4j1z/9hyzDRzA2Dn2UcvTbXeMClrOQHkP7xUl2/G/EU+wWNV8AB/tLv9N5ZR/k1ScMMNH2M3cf/efZXl42fsSj8d/jgecV+CHdiOQ4s2p5rx6SC4J6e1B76+qztHxD2QUypEX3qlYcclwXPVoz7uoiQIDAQAB'
+  },
+  webExt: { disabled: true },
 });
