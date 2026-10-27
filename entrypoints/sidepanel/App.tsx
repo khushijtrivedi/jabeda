@@ -1,4 +1,35 @@
+import { useEffect, useState } from 'react';
+import { getToken, getEmail, signOut } from '@/utils/auth';
+import { getOrCreateSheet } from '@/utils/sheet';
+
 export default function App() {
+  const [token, setToken] = useState<string | null>(null);
+  const [email, setEmail] = useState<string | null>(null);
+  const [sheetId, setSheetId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  async function loadUser(interactive: boolean) {
+    const t = await getToken(interactive);
+    if (t) {
+      setToken(t);
+      setEmail(await getEmail(t));
+      setSheetId(await getOrCreateSheet(t));
+    }
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    loadUser(false);
+  }, []);
+
+  async function handleSignOut() {
+    if (token) await signOut(token);
+    setToken(null);
+    setEmail(null);
+  }
+
+  if (loading) return null;
+
   return (
     <div className="min-h-screen bg-white text-gray-900">
       <header className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
@@ -6,16 +37,40 @@ export default function App() {
           <h1 className="text-lg font-semibold">Jabeda</h1>
           <p className="text-xs text-gray-500">The journal of every job you applied to</p>
         </div>
-        <button className="rounded-md bg-gray-900 px-3 py-1.5 text-sm text-white hover:bg-gray-700">
-          Sign in
-        </button>
+        {email && (
+          <button onClick={handleSignOut} className="text-xs text-gray-500 hover:text-gray-900">
+            Sign out
+          </button>
+        )}
       </header>
 
       <main className="flex flex-col items-center justify-center px-4 py-16 text-center">
-        <p className="text-sm font-medium">No jobs saved yet</p>
-        <p className="mt-1 text-xs text-gray-500">
-          Open a job page and click save to add your first one.
-        </p>
+        {email ? (
+          <>
+            <p className="text-xs text-gray-500">Signed in as {email}</p>
+            <p className="mt-4 text-sm font-medium">No jobs saved yet</p>
+            {sheetId && (
+              <a
+                href={`https://docs.google.com/spreadsheets/d/${sheetId}`}
+                target="_blank"
+                className="mt-2 text-xs text-blue-600 underline"
+              >
+                Open your Sheet
+              </a>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="text-sm font-medium">Connect your Google account</p>
+            <p className="mt-1 text-xs text-gray-500">Jobs are saved to a Sheet in your own Drive.</p>
+            <button
+              onClick={() => loadUser(true)}
+              className="mt-4 rounded-md bg-gray-900 px-4 py-2 text-sm text-white hover:bg-gray-700"
+            >
+              Sign in with Google
+            </button>
+          </>
+        )}
       </main>
     </div>
   );
