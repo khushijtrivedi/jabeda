@@ -28,3 +28,13 @@ export async function getOrCreateSheet(token: string): Promise<string> {
   await browser.storage.local.set({ sheetId: data.spreadsheetId });
   return data.spreadsheetId;
 }
+export async function appendJob(token: string, sheetId: string, job: Job): Promise<void> {
+  await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/Jobs!A1:append?valueInputOption=RAW`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ values: [COLUMNS.map((c) => job[c] ?? '')] }),
+    },
+  );
+}

@@ -14,7 +14,7 @@ export interface Job {
   role: string;
   link: string;
   location: string;
-  source: string; // site it came from: linkedin, naukri, wellfound...
+  source: string;
   channel: JobChannel;
   status: JobStatus;
   dateSaved: string; // ISO date
@@ -22,3 +22,5 @@ export interface Job {
   lastEmailDate: string | null;
   notes: string;
 }
+
+export type ScrapedJob = Pick<Job, 'company' | 'role' | 'location' | 'link'>;
