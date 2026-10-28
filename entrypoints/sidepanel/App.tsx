@@ -59,9 +59,9 @@ export default function App() {
       id: crypto.randomUUID(),
       source: 'linkedin',
       channel: 'portal',
-      status: 'saved',
+      status: 'applied',
       dateSaved: new Date().toISOString().slice(0, 10),
-      dateApplied: null,
+      dateApplied: new Date().toISOString().slice(0, 10),
       lastEmailDate: null,
       notes: '',
     });
@@ -101,7 +101,7 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              <p className="mt-4 text-sm text-gray-500">Open a LinkedIn job to save it.</p>
+              <p className="mt-4 text-sm text-gray-500">Open a job page to save it.</p>
             )}
             {sheetId && (
               <a

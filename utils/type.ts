@@ -22,5 +22,4 @@ export interface Job {
   lastEmailDate: string | null;
   notes: string;
 }
-
-export type ScrapedJob = Pick<Job, 'company' | 'role' | 'location' | 'link'>;
+export type ScrapedJob = Pick<Job, 'company' | 'role' | 'location' | 'link' | 'source'>;
