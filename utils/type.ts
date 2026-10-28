@@ -22,4 +22,11 @@ export interface Job {
   lastEmailDate: string | null;
   notes: string;
 }
+export interface JobEmail {
+  id: string;
+  from: string;
+  subject: string;
+  date: string;
+  snippet: string;
+}
 export type ScrapedJob = Pick<Job, 'company' | 'role' | 'location' | 'link' | 'source'>;

@@ -28,6 +28,7 @@ export async function getOrCreateSheet(token: string): Promise<string> {
   await browser.storage.local.set({ sheetId: data.spreadsheetId });
   return data.spreadsheetId;
 }
+
 export async function appendJob(token: string, sheetId: string, job: Job): Promise<void> {
   await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/Jobs!A1:append?valueInputOption=RAW`,
@@ -37,4 +38,16 @@ export async function appendJob(token: string, sheetId: string, job: Job): Promi
       body: JSON.stringify({ values: [COLUMNS.map((c) => job[c] ?? '')] }),
     },
   );
+}
+
+export async function getSavedJobs(
+  token: string,
+  sheetId: string,
+): Promise<{ company: string; role: string }[]> {
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/Jobs!B2:C`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data: { values?: string[][] } = await res.json();
+  return (data.values ?? []).map(([company = '', role = '']) => ({ company, role }));
 }
