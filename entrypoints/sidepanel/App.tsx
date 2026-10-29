@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getToken, getEmail, signOut } from '@/utils/auth';
 import { getOrCreateSheet } from '@/utils/sheet';
-import { saveAppliedJob } from '@/utils/jobs';
+import { saveJob } from '@/utils/jobs';
 import { syncGmail, getStoredEmails } from '@/utils/gmail';
 import type { JobEmail, ScrapedJob } from '@/utils/type';
 
@@ -63,7 +63,7 @@ export default function App() {
 
   async function handleSave() {
   if (!token || !scraped) return;
-  await saveAppliedJob(token, scraped);
+  await saveJob(token, scraped);
   setSaved(true);
 }
 

@@ -1,6 +1,6 @@
 import { getToken } from '@/utils/auth';
 import { syncGmail } from '@/utils/gmail';
-import { saveAppliedJob } from '@/utils/jobs';
+import { saveJob } from '@/utils/jobs';
 import type { ScrapedJob } from '@/utils/type';
 
 export default defineBackground(() => {
@@ -9,7 +9,7 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener(async (msg: { type?: string; job?: ScrapedJob }) => {
     if (msg.type !== 'applied' || !msg.job) return;
     const token = await getToken(false);
-    if (token) await saveAppliedJob(token, msg.job);
+    if (token) await saveJob(token, msg.job);
   });
 
   browser.alarms.get('gmail-sync').then((alarm) => {

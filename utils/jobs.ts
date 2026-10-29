@@ -1,5 +1,14 @@
-import { getOrCreateSheet, appendJob, getSavedJobs } from './sheet';
-import type { ScrapedJob } from './type';
+import { getOrCreateSheet, appendJob, getSavedJobs, updateJobStatus } from './sheet';
+import type { JobStatus, ScrapedJob } from './type';
+
+// Higher = further along. A status only ever moves up.
+const RANK: Record<JobStatus, number> = {
+  saved: 0, applied: 1, ghosted: 1, interview: 2, rejected: 3, offer: 3,
+};
+
+function isStatus(s: string): s is JobStatus {
+  return s in RANK;
+}
 
 // "Teal India Pvt Ltd" → "teal", "Ziro.digital" → "zirodigital"
 function normCompany(s: string): string {
@@ -20,31 +29,39 @@ function sameCompany(a: string, b: string): boolean {
   return x === y || (x.length >= 4 && y.length >= 4 && (x.includes(y) || y.includes(x)));
 }
 
-export async function saveAppliedJob(
+export async function saveJob(
   token: string,
   job: ScrapedJob,
-  dateApplied = new Date().toISOString().slice(0, 10),
+  status: JobStatus = 'applied',
+  date = new Date().toISOString().slice(0, 10),
 ): Promise<boolean> {
   const sheetId = await getOrCreateSheet(token);
-  const existing = await getSavedJobs(token, sheetId);
+  const rows = await getSavedJobs(token, sheetId);
 
-  const isDuplicate = existing.some(
-    (r) =>
-      sameCompany(r.company, job.company) &&
-      (!job.role || !r.role || normRole(r.role) === normRole(job.role)),
-  );
-  if (isDuplicate) return false;
+  const match = rows
+    .filter(
+      (r) =>
+        sameCompany(r.company, job.company) &&
+        (!job.role || !r.role || normRole(r.role) === normRole(job.role)),
+    )
+    .at(-1); // most recent row for that company
 
-  await appendJob(token, sheetId, {
-    ...job,
-    id: crypto.randomUUID(),
-    channel: 'portal',
-    status: 'applied',
-    dateSaved: new Date().toISOString().slice(0, 10),
-    dateApplied,
-    lastEmailDate: null,
-    notes: '',
-  });
+  if (match) {
+    const current = isStatus(match.status) ? RANK[match.status] : 0;
+    if (RANK[status] <= current) return false;
+    await updateJobStatus(token, sheetId, match.row, status, date);
+  } else {
+    await appendJob(token, sheetId, {
+      ...job,
+      id: crypto.randomUUID(),
+      channel: 'portal',
+      status,
+      dateSaved: new Date().toISOString().slice(0, 10),
+      dateApplied: date,
+      lastEmailDate: null,
+      notes: '',
+    });
+  }
 
   await browser.action.setBadgeText({ text: '✓' });
   setTimeout(() => browser.action.setBadgeText({ text: '' }), 4000);

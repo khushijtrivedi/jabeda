@@ -30,3 +30,9 @@ export interface JobEmail {
   snippet: string;
 }
 export type ScrapedJob = Pick<Job, 'company' | 'role' | 'location' | 'link' | 'source'>;
+export interface SavedRow {
+  row: number;
+  company: string;
+  role: string;
+  status: string;
+}

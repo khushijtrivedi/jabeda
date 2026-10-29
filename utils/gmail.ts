@@ -1,5 +1,5 @@
-import type { JobEmail, ScrapedJob } from './type';
-import { saveAppliedJob } from './jobs';
+import type { JobEmail, JobStatus, ScrapedJob } from './type';
+import { saveJob } from './jobs';
 
 const FIRST_SYNC = new Date().setHours(0, 0, 0, 0);
 const QUERY =
@@ -14,37 +14,69 @@ function decode(s: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
 }
+// Checked top to bottom: the first match wins
+const RULES: [JobStatus, RegExp][] = [
+  ['offer', /offer letter|pleased to offer|extend(ing)? (you )?an offer|job offer/i],
+  ['rejected', /unfortunately|not (to )?(be )?mov(e|ing) forward|other candidates|decided to (pursue|proceed)|not (been )?selected|position has been filled|regret to inform/i],
+  ['interview', /schedule (a |an |your )?(call|interview|chat|time)|invite you to (an )?interview|your availability|book a time|calendly|coding (challenge|test)|take[- ]home/i],
+  ['applied', /successfully submitted|application was sent|(received|thank you for) your application|thanks for applying|application (has been )?(received|submitted)/i],
+];
 
-function parseConfirmation(e: JobEmail): ScrapedJob | null {
-  const subject = decode(e.subject);
-  const snippet = decode(e.snippet);
+function detectStatus(e: JobEmail): JobStatus | null {
+  const text = `${e.subject} ${e.snippet}`;
+  return RULES.find(([, rule]) => rule.test(text))?.[0] ?? null;
+}
 
-  // Wellfound: "Application to Teal India successfully submitted"
+const ATS = /greenhouse|lever|workday|ashby|workable|smartrecruiters|icims|linkedin|wellfound/i;
+
+function extractJob(e: JobEmail): ScrapedJob {
+  const { subject, snippet } = e;
+  let company = '';
+  let role = '';
+  let location = '';
+  let source = 'email';
+
   const wellfound = subject.match(/^Application to (.+) successfully submitted/i);
+  const linkedin = subject.match(/your application (?:was sent )?to (.+?)(?: at (.+))?$/i);
+  const toCompany = subject.match(/(?:application|applying) (?:to|at|with) (.+?)$/i);
+
   if (wellfound) {
-    const company = wellfound[1]?.trim() ?? '';
+    company = wellfound[1]?.trim() ?? '';
     const details = snippet.split('email introduction. ')[1] ?? '';
-    const [role = '', rest = ''] = details.split(` ${company} · `);
-    const location = rest.split(/ [₹$€£]| You applied/)[0] ?? '';
-    return { company, role: role.trim(), location: location.trim(), link: '', source: 'wellfound' };
+    const [r = '', rest = ''] = details.split(` ${company} · `);
+    role = r.trim();
+    location = (rest.split(/ [₹$€£]| You applied/)[0] ?? '').trim();
+    source = 'wellfound';
+  } else if (linkedin && /linkedin/i.test(e.from)) {
+    // "Your application to Frontend Engineer at Acme" or "...was sent to Acme"
+    if (linkedin[2]) {
+      role = linkedin[1]?.trim() ?? '';
+      company = linkedin[2].trim();
+    } else {
+      company = linkedin[1]?.trim() ?? '';
+    }
+    source = 'linkedin';
+  } else if (toCompany) {
+    company = toCompany[1]?.trim() ?? '';
   }
 
-  // LinkedIn: "Khushi, your application was sent to Acme"
-  const linkedin = subject.match(/your application was sent to (.+)$/i);
-  if (linkedin) {
-    return { company: linkedin[1]?.trim() ?? '', role: '', location: '', link: '', source: 'linkedin' };
+  if (!role) {
+    role =
+      snippet.match(/(?:application|applying) for (?:the )?(.+?)(?: position| role)?(?:\.|,| at )/i)?.[1]?.trim() ?? '';
   }
 
-  // Any company: "We have received your application for AI Engineer."
-  if (/(received|thank you for) your application/i.test(`${subject} ${snippet}`)) {
-    const role =
-      snippet.match(/application for (?:the )?(.+?)(?: position| role)?(?:\.|,| at )/i)?.[1]?.trim() ?? '';
-    const company = e.from.match(/@([\w.-]+)/)?.[1]?.split('.').at(-2) ?? '';
-    if (!company) return null;
-    return { company, role, location: '', link: '', source: 'email' };
+  if (!company) {
+    if (ATS.test(e.from)) {
+      // "Acme Hiring Team <no-reply@greenhouse.io>" → "Acme"
+      company = (e.from.match(/^"?([^"<]+?)"?\s*</)?.[1] ?? '')
+        .replace(/\b(hiring team|recruiting|recruitment|careers|talent acquisition|talent|team|jobs)\b/gi, '')
+        .trim();
+    } else {
+      company = e.from.match(/@([\w.-]+)/)?.[1]?.split('.').at(-2) ?? '';
+    }
   }
 
-  return null;
+  return { company, role, location, link: '', source };
 }
 
 async function fetchJobEmails(token: string, afterSeconds: number): Promise<JobEmail[]> {
@@ -97,14 +129,14 @@ export async function syncGmail(token: string): Promise<JobEmail[]> {
   const known = new Set(old.map((e) => e.id));
   const newOnes = fresh.filter((e) => !known.has(e.id));
   const all = [...newOnes, ...old];
-
-  // Save first, then mark as synced, so a failed save gets retried next time
-  for (const e of newOnes) {
-    const job = parseConfirmation(e);
-    if (!job) continue;
-    const date = new Date(e.date);
-    await saveAppliedJob(token, job, isNaN(date.getTime()) ? undefined : date.toISOString().slice(0, 10));
-  }
+for (const e of newOnes) {
+  const status = detectStatus(e);
+  if (!status) continue;
+  const job = extractJob(e);
+  if (!job.company) continue;
+  const date = new Date(e.date);
+  await saveJob(token, job, status, isNaN(date.getTime()) ? undefined : date.toISOString().slice(0, 10));
+}
 
   await browser.storage.local.set({ emails: all, lastSync: Date.now() });
   return all;
