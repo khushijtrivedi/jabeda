@@ -35,4 +35,6 @@ export interface SavedRow {
   company: string;
   role: string;
   status: string;
+  dateApplied: string;
+  lastEmailDate: string;
 }

@@ -1,5 +1,5 @@
 import type { JobEmail, JobStatus, ScrapedJob } from './type';
-import { saveJob } from './jobs';
+import { saveJob ,markGhosted} from './jobs';
 
 const FIRST_SYNC = new Date().setHours(0, 0, 0, 0);
 const QUERY =
@@ -139,6 +139,7 @@ for (const e of newOnes) {
 }
 
   await browser.storage.local.set({ emails: all, lastSync: Date.now() });
+  await markGhosted(token);
   return all;
 }
 

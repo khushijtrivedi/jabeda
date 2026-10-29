@@ -66,6 +66,8 @@ export async function getSavedJobs(token: string, sheetId: string): Promise<Save
     company: cells[1] ?? '',
     role: cells[2] ?? '',
     status: cells[7] ?? '',
+    dateApplied: cells[9] ?? '',
+    lastEmailDate: cells[10] ?? '',
   }));
 }
 export async function updateJobStatus(
@@ -73,7 +75,7 @@ export async function updateJobStatus(
   sheetId: string,
   row: number,
   status: JobStatus,
-  date: string,
+    date?: string,
 ): Promise<void> {
   await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values:batchUpdate`, {
     method: 'POST',
@@ -82,7 +84,7 @@ export async function updateJobStatus(
       valueInputOption: 'RAW',
       data: [
         { range: `Jobs!H${row}`, values: [[status]] },
-        { range: `Jobs!K${row}`, values: [[date]] },
+        ...(date ? [{ range: `Jobs!K${row}`, values: [[date]] }] : []),
       ],
     }),
   });

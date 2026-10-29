@@ -67,3 +67,18 @@ export async function saveJob(
   setTimeout(() => browser.action.setBadgeText({ text: '' }), 4000);
   return true;
 }
+
+const GHOST_DAYS = 21;
+
+export async function markGhosted(token: string): Promise<void> {
+  const sheetId = await getOrCreateSheet(token);
+  const rows = await getSavedJobs(token, sheetId);
+  const cutoff = Date.now() - GHOST_DAYS * 864e5;
+
+  for (const r of rows) {
+    if (r.status !== 'applied') continue;
+    const lastActivity = Date.parse(r.lastEmailDate || r.dateApplied);
+    if (isNaN(lastActivity) || lastActivity > cutoff) continue;
+    await updateJobStatus(token, sheetId, r.row, 'ghosted');
+  }
+}
