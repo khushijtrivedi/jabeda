@@ -25,6 +25,8 @@ export interface Job {
 export interface JobEmail {
   id: string;
   from: string;
+  to?: string;
+  sent?: boolean;
   subject: string;
   date: string;
   snippet: string;

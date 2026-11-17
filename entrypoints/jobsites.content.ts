@@ -20,8 +20,14 @@ export default defineContentScript({
     let lastUrl = '';
     let scheduled = false;
 
+    // YC Work at a Startup has its own Apply flow (the button turns into "Applied")
+    const checkWaas = WAAS.test(window.location.hostname)
+      ? watchWaas((job) => browser.runtime.sendMessage({ type: 'applied', job }))
+      : null;
+
     const check = () => {
       scheduled = false;
+      if (checkWaas) return checkWaas();
 
       if (window.location.href !== lastUrl) {
         lastUrl = window.location.href;
@@ -66,6 +72,8 @@ function findJobPosting(): LdJob | null {
 }
 
 function readJob(): ScrapedJob | null {
+  if (WAAS.test(window.location.hostname)) return readWaas();
+
   const host = window.location.hostname.replace(/^www\./, '');
   const link = window.location.href.split('?')[0] ?? window.location.href;
   const job = findJobPosting();
@@ -95,4 +103,65 @@ function readJob(): ScrapedJob | null {
   }
 
   return null;
+}
+
+// ── YC Work at a Startup ────────────────────────────────────────────────────
+const WAAS = /(^|\.)workatastartup\.com$/;
+const WAAS_KEY = 'jabeda-waas';
+
+function readWaas(): ScrapedJob | null {
+  if (!/^\/jobs\/\d+/.test(window.location.pathname)) return null;
+
+  // Breadcrumb: Companies / InferEdge (W22) / Software Engineer - AI Platform
+  const companyText = [...document.querySelectorAll<HTMLAnchorElement>('a[href*="/companies/"]')]
+    .map((a) => a.textContent?.trim() ?? '')
+    .find((t) => t && t.toLowerCase() !== 'companies');
+  const company = (companyText ?? '').replace(/\s*\([A-Z]\d{2}\)$/, '').trim();
+
+  const role =
+    document.querySelector('h1')?.textContent?.trim() ||
+    document.title.split(/ at | \| /)[0]?.trim() ||
+    '';
+  if (!company || !role) return null;
+
+  // "Location" label → the value next to it
+  const label = [...document.querySelectorAll('div, span, dt, p')].find(
+    (el) => el.childElementCount === 0 && el.textContent?.trim() === 'Location',
+  );
+  const place = label?.nextElementSibling?.textContent?.trim() ?? '';
+
+  return {
+    company,
+    role,
+    location: place,
+    link: window.location.href.split('?')[0] ?? window.location.href,
+    source: 'workatastartup',
+  };
+}
+
+function hasApplied(): boolean {
+  return [...document.querySelectorAll('button, a, span')].some(
+    (el) => el.childElementCount === 0 && el.textContent?.trim() === 'Applied',
+  );
+}
+
+// Remember the job when you click Apply; save it once the page shows "Applied"
+function watchWaas(send: (job: ScrapedJob) => void): () => void {
+  document.addEventListener(
+    'click',
+    (e) => {
+      const el = (e.target as HTMLElement | null)?.closest('button, a');
+      if (el?.textContent?.trim() !== 'Apply') return;
+      const job = readWaas();
+      if (job) sessionStorage.setItem(WAAS_KEY, JSON.stringify(job));
+    },
+    true,
+  );
+
+  return () => {
+    const stored = sessionStorage.getItem(WAAS_KEY);
+    if (!stored || !hasApplied()) return;
+    sessionStorage.removeItem(WAAS_KEY);
+    send(JSON.parse(stored) as ScrapedJob);
+  };
 }

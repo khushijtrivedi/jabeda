@@ -1,5 +1,5 @@
 import { getOrCreateSheet, appendJob, getSavedJobs, updateJobStatus } from './sheet';
-import type { JobStatus, ScrapedJob } from './type';
+import type { JobChannel, JobStatus, ScrapedJob } from './type';
 
 // Higher = further along. A status only ever moves up.
 const RANK: Record<JobStatus, number> = {
@@ -34,6 +34,7 @@ export async function saveJob(
   job: ScrapedJob,
   status: JobStatus = 'applied',
   date = new Date().toISOString().slice(0, 10),
+  channel: JobChannel = 'portal',
 ): Promise<boolean> {
   const sheetId = await getOrCreateSheet(token);
   const rows = await getSavedJobs(token, sheetId);
@@ -54,7 +55,7 @@ export async function saveJob(
     await appendJob(token, sheetId, {
       ...job,
       id: crypto.randomUUID(),
-      channel: 'portal',
+      channel,
       status,
       dateSaved: new Date().toISOString().slice(0, 10),
       dateApplied: date,

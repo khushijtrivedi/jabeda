@@ -1,10 +1,18 @@
-import type { JobEmail, JobStatus, ScrapedJob } from './type';
-import { saveJob ,markGhosted} from './jobs';
+import type { JobChannel, JobEmail, JobStatus, ScrapedJob } from './type';
+import { saveJob, markGhosted } from './jobs';
 
 const FIRST_SYNC = new Date().setHours(0, 0, 0, 0);
 const QUERY =
   'from:(greenhouse.io OR lever.co OR myworkday.com OR ashbyhq.com OR wellfound.com OR ycombinator.com OR jobs-noreply@linkedin.com) ' +
-  'OR subject:(application OR applying OR interview OR "your interest")';
+  'OR subject:(application OR applying OR interview OR "your interest") ' +
+  // cold emails you send yourself
+  'OR (in:sent (resume OR cv OR applying OR application OR role OR position OR opening OR opportunity))';
+
+// Bump this whenever RULES or extractJob change, so emails already synced get checked again
+const RULES_VERSION = 4;
+
+// Personal mail domains: the company can't come from these
+const PERSONAL = /^(gmail|googlemail|yahoo|outlook|hotmail|icloud|live|proton|protonmail)$/i;
 
 function decode(s: string): string {
   return s
@@ -14,23 +22,60 @@ function decode(s: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
 }
+
 // Checked top to bottom: the first match wins
 const RULES: [JobStatus, RegExp][] = [
   ['offer', /offer letter|pleased to offer|extend(ing)? (you )?an offer|job offer/i],
-  ['rejected', /unfortunately|not (to )?(be )?mov(e|ing) forward|other candidates|decided to (pursue|proceed)|not (been )?selected|position has been filled|regret to inform/i],
-  ['interview', /schedule (a |an |your )?(call|interview|chat|time)|invite you to (an )?interview|your availability|book a time|calendly|coding (challenge|test)|take[- ]home/i],
-  ['applied', /successfully submitted|application was sent|(received|thank you for) your application|thanks for applying|application (has been )?(received|submitted)/i],
+  [
+    'rejected',
+    /unfortunately|not (to )?(be )?mov(e|ing) forward|won'?t be (moving|proceeding)|other candidates|decided (not )?to (pursue|proceed|go with|move forward with)|not (been )?selected|position has been filled|regret to inform|no longer (being )?consider|not (a|the right) (fit|match)|unable to (offer|move)/i,
+  ],
+  [
+    'interview',
+    /interview (with|invitation)|schedule (a |an |your )?(call|interview|chat|time)|invite you to (an )?interview|your availability|(book|pick|choose|select) a (time|slot)|calendly|coding (challenge|test)|take[- ]home|next round/i,
+  ],
+  [
+    'applied',
+    /successfully submitted|application was sent|(received|thank you for) your application|thanks for applying|thank you for applying|application (has been )?(received|submitted)/i,
+  ],
 ];
 
-function detectStatus(e: JobEmail): JobStatus | null {
-  const text = `${e.subject} ${e.snippet}`;
+// Your own cold email: it went out from you and talks about a job
+const COLD = /resume|\bcv\b|applying|application|interested in|role|position|opening|opportunit/i;
+
+function detectStatus(e: JobEmail, body = ''): JobStatus | null {
+  // Replies you send ("Re: ...") are part of an existing thread, not a new application
+  if (e.sent) return !/^re:/i.test(e.subject) && COLD.test(`${e.subject} ${e.snippet} ${body}`) ? 'applied' : null;
+  const text = `${e.subject} ${e.snippet} ${body}`;
   return RULES.find(([, rule]) => rule.test(text))?.[0] ?? null;
 }
 
 const ATS = /greenhouse|lever|workday|ashby|workable|smartrecruiters|icims|linkedin|wellfound/i;
 
+// Job sites are never the company you applied to
+const PLATFORM = /^(wellfound|angellist|linkedin|greenhouse|lever|ashby|workday|workable|indeed|naukri|ycombinator|y combinator)$/i;
+
+// "Priya <priya@acme.io>" → { name: "Priya", domain: "acme" }
+function parseAddress(s: string) {
+  const name = (s.match(/^"?([^"<]+?)"?\s*</)?.[1] ?? '').trim();
+  const domain = s.match(/@([\w.-]+)/)?.[1]?.split('.').at(-2) ?? '';
+  return { name, domain };
+}
+
 function extractJob(e: JobEmail): ScrapedJob {
   const { subject, snippet } = e;
+
+  // Cold email: the company is whoever you sent it to
+  if (e.sent) {
+    const to = parseAddress((e.to ?? '').split(',')[0] ?? '');
+    const company = PERSONAL.test(to.domain) ? to.name : to.domain;
+    const role =
+      subject.match(/(?:application|applying) for (?:the )?(.+?)(?: position| role)?$/i)?.[1]?.trim() ??
+      subject.match(/^(.+?)\s*[-–|]\s*/)?.[1]?.trim() ??
+      '';
+    return { company, role, location: '', link: '', source: 'email' };
+  }
+
   let company = '';
   let role = '';
   let location = '';
@@ -39,6 +84,8 @@ function extractJob(e: JobEmail): ScrapedJob {
   const wellfound = subject.match(/^Application to (.+) successfully submitted/i);
   const linkedin = subject.match(/your application (?:was sent )?to (.+?)(?: at (.+))?$/i);
   const toCompany = subject.match(/(?:application|applying) (?:to|at|with) (.+?)$/i);
+  // Wellfound updates: "An update from Keygate"
+  const update = subject.match(/^an update from (.+)$/i);
 
   if (wellfound) {
     company = wellfound[1]?.trim() ?? '';
@@ -56,27 +103,71 @@ function extractJob(e: JobEmail): ScrapedJob {
       company = linkedin[1]?.trim() ?? '';
     }
     source = 'linkedin';
+  } else if (update) {
+    company = update[1]?.trim() ?? '';
+    source = 'wellfound';
   } else if (toCompany) {
     company = toCompany[1]?.trim() ?? '';
   }
 
+  if (!role) {
+    // "...your application to the Part-Time Software Engineer (Remote) position at Keygate"
+    role = snippet.match(/application to the (.+?) (?:position|role) at /i)?.[1]?.trim() ?? '';
+  }
   if (!role) {
     role =
       snippet.match(/(?:application|applying) for (?:the )?(.+?)(?: position| role)?(?:\.|,| at )/i)?.[1]?.trim() ?? '';
   }
 
   if (!company) {
-    if (ATS.test(e.from)) {
-      // "Acme Hiring Team <no-reply@greenhouse.io>" → "Acme"
-      company = (e.from.match(/^"?([^"<]+?)"?\s*</)?.[1] ?? '')
+    const from = parseAddress(e.from);
+    // Company mailers (no-reply@, messages@, careers@ ...) put the company in the sender name
+    const mailer = /<(no-?reply|messages?|notifications?|careers|jobs|talent|recruiting|hiring)@/i.test(e.from);
+    if (ATS.test(e.from) || mailer) {
+      // "Acme Hiring Team <no-reply@greenhouse.io>" or "Acme <messages@binary.so>" → "Acme"
+      company = from.name
         .replace(/\b(hiring team|recruiting|recruitment|careers|talent acquisition|talent|team|jobs)\b/gi, '')
         .trim();
     } else {
-      company = e.from.match(/@([\w.-]+)/)?.[1]?.split('.').at(-2) ?? '';
+      company = from.domain;
     }
   }
 
+  if (PLATFORM.test(company)) company = '';
   return { company, role, location, link: '', source };
+}
+
+// Gmail sends base64url; turn it back into text
+function fromBase64(data: string): string {
+  const bytes = Uint8Array.from(atob(data.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+interface Part {
+  mimeType?: string;
+  body?: { data?: string };
+  parts?: Part[];
+}
+
+// The full text of one email, only fetched when the preview isn't enough
+async function fetchBody(token: string, id: string): Promise<string> {
+  const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const msg: { payload?: Part } = await res.json();
+
+  const find = (p: Part | undefined, type: string): string => {
+    if (!p) return '';
+    if (p.mimeType === type && p.body?.data) return fromBase64(p.body.data);
+    for (const child of p.parts ?? []) {
+      const found = find(child, type);
+      if (found) return found;
+    }
+    return '';
+  };
+
+  const text = find(msg.payload, 'text/plain') || find(msg.payload, 'text/html').replace(/<[^>]+>/g, ' ');
+  return decode(text).replace(/\s+/g, ' ').slice(0, 5000);
 }
 
 async function fetchJobEmails(token: string, afterSeconds: number): Promise<JobEmail[]> {
@@ -100,15 +191,20 @@ async function fetchJobEmails(token: string, afterSeconds: number): Promise<JobE
     const batch = await Promise.all(
       ids.slice(i, i + 20).map(async (id) => {
         const res = await fetch(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`,
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`,
           { headers },
         );
-        const msg: { snippet: string; payload: { headers: { name: string; value: string }[] } } =
-          await res.json();
+        const msg: {
+          snippet: string;
+          labelIds?: string[];
+          payload: { headers: { name: string; value: string }[] };
+        } = await res.json();
         const header = (name: string) => msg.payload.headers.find((h) => h.name === name)?.value ?? '';
         return {
           id,
           from: header('From'),
+          to: header('To'),
+          sent: msg.labelIds?.includes('SENT') ?? false,
           subject: decode(header('Subject')),
           date: header('Date'),
           snippet: decode(msg.snippet),
@@ -121,24 +217,37 @@ async function fetchJobEmails(token: string, afterSeconds: number): Promise<JobE
 }
 
 export async function syncGmail(token: string): Promise<JobEmail[]> {
-  const stored = await browser.storage.local.get(['lastSync', 'emails']);
-  const lastSync = typeof stored.lastSync === 'number' ? stored.lastSync : FIRST_SYNC;
+  const stored = await browser.storage.local.get(['lastSync', 'emails', 'rulesVersion']);
   const old: JobEmail[] = Array.isArray(stored.emails) ? stored.emails : [];
+  const rerun = stored.rulesVersion !== RULES_VERSION;
 
-  const fresh = await fetchJobEmails(token, Math.floor(lastSync / 1000));
+  // After a rules change, fetch again from the oldest stored email so every email
+  // comes back with the new fields (To, sent) and gets checked once more
+  const oldest = Math.min(...old.map((e) => Date.parse(e.date)).filter((t) => !isNaN(t)));
+  const since = rerun && isFinite(oldest)
+    ? oldest - 864e5
+    : typeof stored.lastSync === 'number' ? stored.lastSync : FIRST_SYNC;
+
+  const fresh = await fetchJobEmails(token, Math.floor(since / 1000));
+  const freshIds = new Set(fresh.map((e) => e.id));
   const known = new Set(old.map((e) => e.id));
-  const newOnes = fresh.filter((e) => !known.has(e.id));
-  const all = [...newOnes, ...old];
-for (const e of newOnes) {
-  const status = detectStatus(e);
-  if (!status) continue;
-  const job = extractJob(e);
-  if (!job.company) continue;
-  const date = new Date(e.date);
-  await saveJob(token, job, status, isNaN(date.getTime()) ? undefined : date.toISOString().slice(0, 10));
-}
+  const all = [...fresh, ...old.filter((e) => !freshIds.has(e.id))];
+  const toCheck = rerun ? fresh : fresh.filter((e) => !known.has(e.id));
 
-  await browser.storage.local.set({ emails: all, lastSync: Date.now() });
+  for (const e of toCheck) {
+    // Preview first; read the full email only if the preview doesn't say
+    let status = detectStatus(e);
+    if (!status) status = detectStatus(e, await fetchBody(token, e.id));
+    if (!status) continue;
+
+    const job = extractJob(e);
+    if (!job.company) continue;
+    const channel: JobChannel = e.sent ? 'cold_email' : 'portal';
+    const date = new Date(e.date);
+    await saveJob(token, job, status, isNaN(date.getTime()) ? undefined : date.toISOString().slice(0, 10), channel);
+  }
+
+  await browser.storage.local.set({ emails: all, lastSync: Date.now(), rulesVersion: RULES_VERSION });
   await markGhosted(token);
   return all;
 }
