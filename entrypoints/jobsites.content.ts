@@ -25,9 +25,20 @@ export default defineContentScript({
       ? watchWaas((job) => browser.runtime.sendMessage({ type: 'applied', job }))
       : null;
 
+    // Alignerr: a job shows "Application submitted" once you've applied
+    const alignerrSent = new Set<string>();
+    const checkAlignerr = () => {
+      const job = readAlignerr();
+      if (!job || alignerrSent.has(job.link)) return;
+      alignerrSent.add(job.link);
+      console.log('[Jabeda] Alignerr application', job);
+      browser.runtime.sendMessage({ type: 'applied', job });
+    };
+
     const check = () => {
       scheduled = false;
       if (checkWaas) return checkWaas();
+      if (ALIGNERR.test(window.location.hostname)) return checkAlignerr();
 
       if (window.location.href !== lastUrl) {
         lastUrl = window.location.href;
@@ -73,6 +84,7 @@ function findJobPosting(): LdJob | null {
 
 function readJob(): ScrapedJob | null {
   if (WAAS.test(window.location.hostname)) return readWaas();
+  if (ALIGNERR.test(window.location.hostname)) return readAlignerr(false);
 
   const host = window.location.hostname.replace(/^www\./, '');
   const link = window.location.href.split('?')[0] ?? window.location.href;
@@ -122,6 +134,7 @@ function readWaas(): ScrapedJob | null {
     document.querySelector('h1')?.textContent?.trim() ||
     document.title.split(/ at | \| /)[0]?.trim() ||
     '';
+  console.log('[Jabeda] YC page read', { company, role, title: document.title });
   if (!company || !role) return null;
 
   // "Location" label → the value next to it
@@ -139,10 +152,12 @@ function readWaas(): ScrapedJob | null {
   };
 }
 
+// The button turns into "Applied", or the page says the application went through
 function hasApplied(): boolean {
-  return [...document.querySelectorAll('button, a, span')].some(
-    (el) => el.childElementCount === 0 && el.textContent?.trim() === 'Applied',
+  const button = [...document.querySelectorAll('button, a, span, div')].some(
+    (el) => el.childElementCount === 0 && /^applied!?$/i.test(el.textContent?.trim() ?? ''),
   );
+  return button || CONFIRM.test(document.body.innerText) || /application (sent|submitted)|you applied/i.test(document.body.innerText);
 }
 
 // Remember the job when you click Apply; save it once the page shows "Applied"
@@ -150,9 +165,12 @@ function watchWaas(send: (job: ScrapedJob) => void): () => void {
   document.addEventListener(
     'click',
     (e) => {
-      const el = (e.target as HTMLElement | null)?.closest('button, a');
-      if (el?.textContent?.trim() !== 'Apply') return;
+      const el = (e.target as HTMLElement | null)?.closest('button, a, [role="button"]');
+      const text = el?.textContent?.trim() ?? '';
+      if (!/^apply/i.test(text)) return;
       const job = readWaas();
+      console.log('[Jabeda] clicked', JSON.stringify(text), '→ job', job);
+      // Keep the job from the job page; don't overwrite it on a later "Apply"/"Send" step
       if (job) sessionStorage.setItem(WAAS_KEY, JSON.stringify(job));
     },
     true,
@@ -160,8 +178,43 @@ function watchWaas(send: (job: ScrapedJob) => void): () => void {
 
   return () => {
     const stored = sessionStorage.getItem(WAAS_KEY);
-    if (!stored || !hasApplied()) return;
+    if (!stored) return;
+    const applied = hasApplied();
+    console.log('[Jabeda] waiting for "Applied"…', { applied, url: window.location.pathname });
+    if (!applied) return;
     sessionStorage.removeItem(WAAS_KEY);
+    console.log('[Jabeda] saving', stored);
     send(JSON.parse(stored) as ScrapedJob);
+  };
+}
+
+// ── Alignerr ────────────────────────────────────────────────────────────────
+const ALIGNERR = /(^|\.)alignerr\.com$/;
+
+// The open job: its title, and whether it says "Application submitted".
+// onlyApplied = false lets the side panel save a job you haven't applied to yet.
+function readAlignerr(onlyApplied = true): ScrapedJob | null {
+  const jobId = new URLSearchParams(window.location.search).get('job-id');
+  if (!jobId) return null;
+
+  const leaves = [...document.querySelectorAll('button, a, span, div, p')].filter((el) => el.childElementCount === 0);
+  const submitted = leaves.find((el) => /^application submitted$/i.test(el.textContent?.trim() ?? ''));
+  if (onlyApplied && !submitted) return null;
+
+  // The job panel is the dialog around that button, or the page itself
+  const panel = submitted?.closest('[role="dialog"]') ?? document.querySelector('[role="dialog"]') ?? document.body;
+  const role = panel.querySelector('h1, h2, h3')?.textContent?.trim() ?? '';
+  if (!role) return null;
+
+  const place = [...panel.querySelectorAll('span, div, p')]
+    .map((el) => (el.childElementCount === 0 ? el.textContent?.trim() ?? '' : ''))
+    .find((t) => /^(remote|hybrid|on-?site)$/i.test(t)) ?? '';
+
+  return {
+    company: 'Alignerr',
+    role,
+    location: place,
+    link: `https://app.alignerr.com/home?job-id=${jobId}`,
+    source: 'alignerr',
   };
 }
