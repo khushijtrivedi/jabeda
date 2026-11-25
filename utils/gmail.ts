@@ -9,7 +9,10 @@ const QUERY =
   'OR (in:sent (resume OR cv OR applying OR application OR role OR position OR opening OR opportunity))';
 
 // Bump this whenever RULES or extractJob change, so emails already synced get checked again
-const RULES_VERSION = 4;
+const RULES_VERSION = 7;
+
+// Emails that didn't make a row are tried again on later syncs, for this long
+const RETRY_DAYS = 14;
 
 // Personal mail domains: the company can't come from these
 const PERSONAL = /^(gmail|googlemail|yahoo|outlook|hotmail|icloud|live|proton|protonmail)$/i;
@@ -32,7 +35,7 @@ const RULES: [JobStatus, RegExp][] = [
   ],
   [
     'interview',
-    /interview (with|invitation)|schedule (a |an |your )?(call|interview|chat|time)|invite you to (an )?interview|your availability|(book|pick|choose|select) a (time|slot)|calendly|coding (challenge|test)|take[- ]home|next round/i,
+    /interview (with|invitation)|application to .+ (was|has been) accepted|schedule (a |an |your )?(call|interview|chat|time)|invite you to (an )?interview|your availability|(book|pick|choose|select) a (time|slot)|calendly|coding (challenge|test)|take[- ]home|next round/i,
   ],
   [
     'applied',
@@ -86,6 +89,8 @@ function extractJob(e: JobEmail): ScrapedJob {
   const toCompany = subject.match(/(?:application|applying) (?:to|at|with) (.+?)$/i);
   // Wellfound updates: "An update from Keygate"
   const update = subject.match(/^an update from (.+)$/i);
+  // Wellfound: "Your application to Zyka.ai was accepted!"
+  const accepted = subject.match(/^your application to (.+?) (?:was|has been) accepted/i);
 
   if (wellfound) {
     company = wellfound[1]?.trim() ?? '';
@@ -103,6 +108,9 @@ function extractJob(e: JobEmail): ScrapedJob {
       company = linkedin[1]?.trim() ?? '';
     }
     source = 'linkedin';
+  } else if (accepted) {
+    company = accepted[1]?.trim() ?? '';
+    source = 'wellfound';
   } else if (update) {
     company = update[1]?.trim() ?? '';
     source = 'wellfound';
@@ -217,7 +225,7 @@ async function fetchJobEmails(token: string, afterSeconds: number): Promise<JobE
 }
 
 export async function syncGmail(token: string): Promise<JobEmail[]> {
-  const stored = await browser.storage.local.get(['lastSync', 'emails', 'rulesVersion']);
+  const stored = await browser.storage.local.get(['lastSync', 'emails', 'rulesVersion', 'pending']);
   const old: JobEmail[] = Array.isArray(stored.emails) ? stored.emails : [];
   const rerun = stored.rulesVersion !== RULES_VERSION;
 
@@ -232,22 +240,55 @@ export async function syncGmail(token: string): Promise<JobEmail[]> {
   const freshIds = new Set(fresh.map((e) => e.id));
   const known = new Set(old.map((e) => e.id));
   const all = [...fresh, ...old.filter((e) => !freshIds.has(e.id))];
-  const toCheck = rerun ? fresh : fresh.filter((e) => !known.has(e.id));
+  // New emails, plus earlier ones that didn't make a row yet (still within RETRY_DAYS)
+  const retryAfter = Date.now() - RETRY_DAYS * 864e5;
+  const pending = new Set(Array.isArray(stored.pending) ? (stored.pending as string[]) : []);
+  const retry = old.filter((e) => pending.has(e.id) && !freshIds.has(e.id) && Date.parse(e.date) > retryAfter);
+  const toCheck = rerun ? fresh : [...fresh.filter((e) => !known.has(e.id) || pending.has(e.id)), ...retry];
+  const stillPending: string[] = [];
+
+  console.log(`[Jabeda] sync: ${fresh.length} fetched, ${toCheck.length} to check${rerun ? ' (rules changed, checking all)' : ''}`);
 
   for (const e of toCheck) {
     // Preview first; read the full email only if the preview doesn't say
     let status = detectStatus(e);
     if (!status) status = detectStatus(e, await fetchBody(token, e.id));
-    if (!status) continue;
-
     const job = extractJob(e);
-    if (!job.company) continue;
+    const info = `"${e.subject}" | ${e.from} | status=${status} | company=${job.company} | role=${job.role}`;
+
+    // Your own replies ("Re: ...") are never a new application: skip for good, no retry
+    if (e.sent && /^re:/i.test(e.subject)) continue;
+    // Wellfound job recommendations, not applications
+    if (/^new jobs:|still interested in these jobs/i.test(e.subject)) continue;
+
+    if (!status) {
+      console.log('[Jabeda] skipped: no status', info);
+      stillPending.push(e.id);
+      continue;
+    }
+    if (!job.company) {
+      console.log('[Jabeda] skipped: no company', info);
+      stillPending.push(e.id);
+      continue;
+    }
+
     const channel: JobChannel = e.sent ? 'cold_email' : 'portal';
     const date = new Date(e.date);
-    await saveJob(token, job, status, isNaN(date.getTime()) ? undefined : date.toISOString().slice(0, 10), channel);
+    try {
+      const saved = await saveJob(token, job, status, isNaN(date.getTime()) ? undefined : date.toISOString().slice(0, 10), channel);
+      console.log(saved ? '[Jabeda] saved' : '[Jabeda] not saved: row already at this status or later', info);
+    } catch (err) {
+      console.log('[Jabeda] save failed', info, err);
+      stillPending.push(e.id);
+    }
   }
 
-  await browser.storage.local.set({ emails: all, lastSync: Date.now(), rulesVersion: RULES_VERSION });
+  await browser.storage.local.set({
+    emails: all,
+    lastSync: Date.now(),
+    rulesVersion: RULES_VERSION,
+    pending: stillPending,
+  });
   await markGhosted(token);
   return all;
 }

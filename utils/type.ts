@@ -21,6 +21,7 @@ export interface Job {
   dateApplied: string | null;
   lastEmailDate: string | null;
   notes: string;
+  workMode?: string;
 }
 export interface JobEmail {
   id: string;
