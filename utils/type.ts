@@ -37,7 +37,11 @@ export interface SavedRow {
   row: number;
   company: string;
   role: string;
+  source: string;
+  channel: string;
   status: string;
+  dateSaved: string;
   dateApplied: string;
   lastEmailDate: string;
+  workMode: string;
 }

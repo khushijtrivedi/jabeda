@@ -83,13 +83,17 @@ export async function getSavedJobs(token: string, sheetId: string): Promise<Save
     { headers: { Authorization: `Bearer ${token}` } },
   );
   const data: { values?: string[][] } = await res.json();
-  return (data.values ?? []).map((cells, i) => ({
+   return (data.values ?? []).map((cells, i) => ({
     row: i + 2,
     company: cells[1] ?? '',
     role: cells[2] ?? '',
+    source: cells[5] ?? '',
+    channel: cells[6] ?? '',
     status: cells[7] ?? '',
+    dateSaved: cells[8] ?? '',
     dateApplied: cells[9] ?? '',
     lastEmailDate: cells[10] ?? '',
+    workMode: cells[12] ?? '',
   }));
 }
 
@@ -117,7 +121,7 @@ export async function updateJobStatus(
 // ── Styling ──────────────────────────────────────────────────────────────────
 
 type Rgb = { red: number; green: number; blue: number };
-const hex = (h: string): Rgb => ({
+export const hex = (h: string): Rgb => ({
   red: parseInt(h.slice(1, 3), 16) / 255,
   green: parseInt(h.slice(3, 5), 16) / 255,
   blue: parseInt(h.slice(5, 7), 16) / 255,

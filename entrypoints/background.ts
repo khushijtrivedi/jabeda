@@ -1,6 +1,8 @@
 import { getToken } from '@/utils/auth';
 import { syncGmail } from '@/utils/gmail';
 import { saveJob } from '@/utils/jobs';
+import { getOrCreateSheet } from '@/utils/sheet';
+import { updateDashboard } from '@/utils/dashboard';
 import type { ScrapedJob } from '@/utils/type';
 
 export default defineBackground(() => {
@@ -19,6 +21,8 @@ export default defineBackground(() => {
   browser.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm.name !== 'gmail-sync') return;
     const token = await getToken(false);
-    if (token) await syncGmail(token);
+        if (!token) return;
+    await syncGmail(token);
+    await updateDashboard(token, await getOrCreateSheet(token));
   });
 });

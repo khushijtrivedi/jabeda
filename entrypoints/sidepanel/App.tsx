@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { getToken, getEmail, signOut } from '@/utils/auth';
-import { getOrCreateSheet } from '@/utils/sheet';
-import { saveJob } from '@/utils/jobs';
-import { syncGmail, getStoredEmails } from '@/utils/gmail';
-import type { JobEmail, ScrapedJob } from '@/utils/type';
+import { useEffect, useState } from "react";
+import { getToken, getEmail, signOut } from "@/utils/auth";
+import { getOrCreateSheet } from "@/utils/sheet";
+import { saveJob } from "@/utils/jobs";
+import { syncGmail, getStoredEmails } from "@/utils/gmail";
+import type { JobEmail, ScrapedJob } from "@/utils/type";
+import { updateDashboard } from "@/utils/dashboard";
 
 export default function App() {
   const [token, setToken] = useState<string | null>(null);
@@ -32,18 +33,24 @@ export default function App() {
 
   useEffect(() => {
     async function checkTab() {
-      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      const [tab] = await browser.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
       setSaved(false);
       if (!tab?.id) return setScraped(null);
       try {
-        setScraped(await browser.tabs.sendMessage(tab.id, 'getJob'));
+        setScraped(await browser.tabs.sendMessage(tab.id, "getJob"));
       } catch {
         setScraped(null);
       }
     }
 
-    const onUpdated = (_id: number, info: { status?: string; url?: string }) => {
-      if (info.status === 'complete' || info.url) setTimeout(checkTab, 1000);
+    const onUpdated = (
+      _id: number,
+      info: { status?: string; url?: string },
+    ) => {
+      if (info.status === "complete" || info.url) setTimeout(checkTab, 1000);
     };
 
     checkTab();
@@ -62,15 +69,16 @@ export default function App() {
   }
 
   async function handleSave() {
-  if (!token || !scraped) return;
-  await saveJob(token, scraped);
-  setSaved(true);
-}
+    if (!token || !scraped) return;
+    await saveJob(token, scraped);
+    setSaved(true);
+  }
 
   async function handleSync() {
     if (!token) return;
     setSyncing(true);
     setEmails(await syncGmail(token));
+    if (sheetId) await updateDashboard(token, sheetId);
     setSyncing(false);
   }
 
@@ -81,10 +89,15 @@ export default function App() {
       <header className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
         <div>
           <h1 className="text-lg font-semibold">Jabeda</h1>
-          <p className="text-xs text-gray-500">The journal of every job you applied to</p>
+          <p className="text-xs text-gray-500">
+            The journal of every job you applied to
+          </p>
         </div>
         {email && (
-          <button onClick={handleSignOut} className="text-xs text-gray-500 hover:text-gray-900">
+          <button
+            onClick={handleSignOut}
+            className="text-xs text-gray-500 hover:text-gray-900"
+          >
             Sign out
           </button>
         )}
@@ -105,11 +118,13 @@ export default function App() {
                   disabled={saved}
                   className="mt-3 w-full rounded-md bg-gray-900 px-4 py-2 text-sm text-white hover:bg-gray-700 disabled:bg-green-600"
                 >
-                  {saved ? 'Saved ✓' : 'Save job'}
+                  {saved ? "Saved ✓" : "Save job"}
                 </button>
               </div>
             ) : (
-              <p className="mt-4 text-sm text-gray-500">Open a job page to save it.</p>
+              <p className="mt-4 text-sm text-gray-500">
+                Open a job page to save it.
+              </p>
             )}
 
             {sheetId && (
@@ -128,17 +143,24 @@ export default function App() {
                 disabled={syncing}
                 className="w-full rounded-md border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50"
               >
-                {syncing ? 'Syncing…' : 'Sync Gmail'}
+                {syncing ? "Syncing…" : "Sync Gmail"}
               </button>
               {emails.length > 0 && (
-                <p className="mt-3 text-xs text-gray-500">{emails.length} job emails</p>
+                <p className="mt-3 text-xs text-gray-500">
+                  {emails.length} job emails
+                </p>
               )}
               <ul className="mt-2 flex flex-col gap-2">
                 {emails.map((e) => (
-                  <li key={e.id} className="rounded-md border border-gray-200 p-2">
+                  <li
+                    key={e.id}
+                    className="rounded-md border border-gray-200 p-2"
+                  >
                     <p className="truncate text-xs text-gray-500">{e.from}</p>
                     <p className="text-sm font-medium">{e.subject}</p>
-                    <p className="line-clamp-2 text-xs text-gray-600">{e.snippet}</p>
+                    <p className="line-clamp-2 text-xs text-gray-600">
+                      {e.snippet}
+                    </p>
                   </li>
                 ))}
               </ul>
@@ -147,7 +169,9 @@ export default function App() {
         ) : (
           <>
             <p className="text-sm font-medium">Connect your Google account</p>
-            <p className="mt-1 text-xs text-gray-500">Jobs are saved to a Sheet in your own Drive.</p>
+            <p className="mt-1 text-xs text-gray-500">
+              Jobs are saved to a Sheet in your own Drive.
+            </p>
             <button
               onClick={() => loadUser(true)}
               className="mt-4 rounded-md bg-gray-900 px-4 py-2 text-sm text-white hover:bg-gray-700"
