@@ -21,6 +21,11 @@ export default defineContentScript({
     '*://*.workatastartup.com/*',
     '*://*.alignerr.com/*',
     '*://*.jobfound.org/*',
+    '*://jobs.ashbyhq.com/*',
+    '*://docs.google.com/forms/*',
+    '*://*.wellfound.com/*',
+    '*://binary.so/*',
+    '*://*.binary.so/*',
   ],
   main() {
     let lastUrl = '';
@@ -90,9 +95,12 @@ function readJob(): ScrapedJob | null {
     const siteName = document
       .querySelector<HTMLMetaElement>('meta[property="og:site_name"]')
       ?.content?.trim();
+    // Lever / Workable / Dover put the company in the link: jobs.lever.co/gushwork/...
+    const slug = window.location.pathname.split('/')[1];
+    const atsCompany = /^(jobs\.lever\.co|apply\.workable\.com|jobs\.dover\.com)$/.test(host) ? slug : undefined;
     return {
-      role: document.querySelector('h1')?.textContent?.trim() ?? '',
-      company: siteName ?? host.split('.')[0] ?? host,
+      role: document.querySelector('h1')?.textContent?.trim().replace(/^apply:\s*/i, '') ?? '',
+      company: atsCompany || siteName || host.split('.')[0] || host,
       location: '',
       link,
       source: host,

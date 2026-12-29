@@ -28,8 +28,22 @@ function sameCompany(a: string, b: string): boolean {
   if (!x || !y) return false;
   return x === y || (x.length >= 4 && y.length >= 4 && (x.includes(y) || y.includes(x)));
 }
+// "Apply: Software Developer (MERN)" and "Software Developer (MERN)" are the same role
+function sameRole(a: string, b: string): boolean {
+  const x = normRole(a);
+  const y = normRole(b);
+  return !x || !y || x === y || x.includes(y) || y.includes(x);
+}
+// One save at a time: two saves at once would both miss each other's new row and add it twice
+let queue: Promise<unknown> = Promise.resolve();
 
-export async function saveJob(
+export function saveJob(...args: Parameters<typeof saveJobNow>): Promise<boolean> {
+  const next = queue.then(() => saveJobNow(...args));
+  queue = next.catch(() => { });
+  return next;
+}
+
+async function saveJobNow(
   token: string,
   job: ScrapedJob,
   status: JobStatus = 'applied',
@@ -42,8 +56,7 @@ export async function saveJob(
   const match = rows
     .filter(
       (r) =>
-        sameCompany(r.company, job.company) &&
-        (!job.role || !r.role || normRole(r.role) === normRole(job.role)),
+        sameCompany(r.company, job.company) && sameRole(r.role, job.role),
     )
     .at(-1); // most recent row for that company
 

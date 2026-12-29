@@ -40,8 +40,11 @@ export default function App() {
       setSaved(false);
       if (!tab?.id) return setScraped(null);
       try {
-        setScraped(await browser.tabs.sendMessage(tab.id, "getJob"));
-      } catch {
+        const job = await browser.tabs.sendMessage(tab.id, "getJob");
+        console.log("[Jabeda] page job", tab.url, job);
+        setScraped(job);
+      } catch (err) {
+        console.log("[Jabeda] page job failed", tab.url, err);
         setScraped(null);
       }
     }
@@ -77,9 +80,14 @@ export default function App() {
   async function handleSync() {
     if (!token) return;
     setSyncing(true);
-    setEmails(await syncGmail(token));
-    if (sheetId) await updateDashboard(token, sheetId);
-    setSyncing(false);
+    try {
+      setEmails(await syncGmail(token));
+      if (sheetId) await updateDashboard(token, sheetId);
+    } catch (err) {
+      console.log('[Jabeda] sync failed', err);
+    } finally {
+      setSyncing(false);
+    }
   }
 
   if (loading) return null;

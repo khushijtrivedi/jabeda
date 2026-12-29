@@ -39,12 +39,12 @@ const RULES: [JobStatus, RegExp][] = [
   ],
   [
     'applied',
-    /successfully submitted|application was sent|(received|thank you for) your application|thanks for applying|thank you for applying|application (has been )?(received|submitted)/i,
+    /successfully submitted|submitted successfully|application was sent|(received|thank you for) your application|thanks for applying|thank you for applying|application (has been )?(received|submitted)|^your application for |thank you for filling out .*application/i,
   ],
 ];
 
 // Your own cold email: it went out from you and talks about a job
-const COLD = /resume|\bcv\b|applying|application|interested in|role|position|opening|opportunit/i;
+const COLD = /resume|\bcv\b|applying|application|interested in|role|position|opening|opportunit|engineer/i;
 
 function detectStatus(e: JobEmail, body = ''): JobStatus | null {
   // Replies you send ("Re: ...") are part of an existing thread, not a new application
@@ -56,7 +56,7 @@ function detectStatus(e: JobEmail, body = ''): JobStatus | null {
 const ATS = /greenhouse|lever|workday|ashby|workable|smartrecruiters|icims|linkedin|wellfound/i;
 
 // Job sites are never the company you applied to
-const PLATFORM = /^(wellfound|angellist|linkedin|greenhouse|lever|ashby|workday|workable|indeed|naukri|ycombinator|y combinator)$/i;
+const PLATFORM = /^(wellfound|angellist|linkedin|greenhouse|lever|ashby|workday|workable|indeed|naukri|ycombinator|y combinator|notion)$/i;
 
 // "Priya <priya@acme.io>" → { name: "Priya", domain: "acme" }
 function parseAddress(s: string) {
@@ -91,8 +91,21 @@ function extractJob(e: JobEmail): ScrapedJob {
   const update = subject.match(/^an update from (.+)$/i);
   // Wellfound: "Your application to Zyka.ai was accepted!"
   const accepted = subject.match(/^your application to (.+?) (?:was|has been) accepted/i);
+  // YC: "Your application for AnswerThis - Product Engineer (Remote)"
+  const yc = subject.match(/^your application for (.+?) - (.+)$/i);
+  // Notion forms: Thank you for filling out "Westra - Software Engineer - Application"
+  const notion = subject.match(/thank you for filling out [“"](.+?)[”"]/i);
 
-  if (wellfound) {
+  if (yc) {
+    company = yc[1]?.trim() ?? '';
+    role = yc[2]?.trim() ?? '';
+    source = 'workatastartup';
+  } else if (notion) {
+    const [c = '', ...rest] = (notion[1] ?? '').split(' - ');
+    company = c.trim();
+    role = rest.join(' - ').replace(/\s*-?\s*application$/i, '').trim();
+    source = 'notion form';
+  } else if (wellfound) {
     company = wellfound[1]?.trim() ?? '';
     const details = snippet.split('email introduction. ')[1] ?? '';
     const [r = '', rest = ''] = details.split(` ${company} · `);
@@ -140,6 +153,9 @@ function extractJob(e: JobEmail): ScrapedJob {
       company = from.domain;
     }
   }
+
+  // "Software Engineer job was submitted successfully" -> "Software Engineer"
+  role = role.replace(/\s*job was submitted successfully.*$/i, '').replace(/^apply:\s*/i, '').trim();
 
   if (PLATFORM.test(company)) company = '';
   return { company, role, location, link: '', source };
@@ -189,6 +205,7 @@ async function fetchJobEmails(token: string, afterSeconds: number): Promise<JobE
       `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=${q}${pageToken ? `&pageToken=${pageToken}` : ''}`,
       { headers },
     );
+    if (!res.ok) throw new Error(`Gmail list failed: ${res.status} ${await res.text()}`);
     const data: { messages?: { id: string }[]; nextPageToken?: string } = await res.json();
     ids.push(...(data.messages ?? []).map((m) => m.id));
     pageToken = data.nextPageToken ?? '';
@@ -202,6 +219,7 @@ async function fetchJobEmails(token: string, afterSeconds: number): Promise<JobE
           `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`,
           { headers },
         );
+        if (!res.ok) throw new Error(`Gmail message failed: ${res.status}`);
         const msg: {
           snippet: string;
           labelIds?: string[];
@@ -250,16 +268,16 @@ export async function syncGmail(token: string): Promise<JobEmail[]> {
   console.log(`[Jabeda] sync: ${fresh.length} fetched, ${toCheck.length} to check${rerun ? ' (rules changed, checking all)' : ''}`);
 
   for (const e of toCheck) {
+    // Your own replies ("Re: ...") are never a new application: skip for good, no retry
+    if (e.sent && /^re:/i.test(e.subject)) continue;
+    // Not applications: Wellfound job lists and digests, GitHub notices
+    if (/^new jobs:|still interested in these jobs|^an update from .+ and \d+ others|^\[github\]/i.test(e.subject)) continue;
+
     // Preview first; read the full email only if the preview doesn't say
     let status = detectStatus(e);
     if (!status) status = detectStatus(e, await fetchBody(token, e.id));
     const job = extractJob(e);
     const info = `"${e.subject}" | ${e.from} | status=${status} | company=${job.company} | role=${job.role}`;
-
-    // Your own replies ("Re: ...") are never a new application: skip for good, no retry
-    if (e.sent && /^re:/i.test(e.subject)) continue;
-    // Wellfound job recommendations, not applications
-    if (/^new jobs:|still interested in these jobs/i.test(e.subject)) continue;
 
     if (!status) {
       console.log('[Jabeda] skipped: no status', info);
